@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport"
+        content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no" />
+  <title>にくきゅうスタンプ</title>
+  <style>
+    :root{
+      --bg:#ffffff; --ink:#0f172a; --muted:#6b7280; --accent:#2563eb;
+      --toolbar-h: clamp(56px, 8vh, 76px);
+      --btn-fz: clamp(16px, 2.2vh, 18px);
+      --pad: clamp(8px, 1.4vh, 12px);
+    }
+    *{box-sizing:border-box}
+    html,body{height:100%;margin:0}
+    body{
+      font-family: -apple-system, BlinkMacSystemFont, "BIZ UDPGothic", "Hiragino Kaku Gothic ProN",
+                   "Noto Sans JP", Meiryo, system-ui, sans-serif;
+      color:var(--ink); background:var(--bg);
+      -webkit-user-select:none; user-select:none;
+      -webkit-touch-callout:none;
+    }
+    .app{display:flex; flex-direction:column; height:100dvh}
+    .toolbar{
+      height:var(--toolbar-h);
+      display:flex; flex-wrap:wrap; align-items:center; gap:10px;
+      padding:0 calc(env(safe-area-inset-right) + 12px) 0 calc(env(safe-area-inset-left) + 12px);
+      border-bottom:1px solid #e5e7eb; background:#f8fafc;
+    }
+    .group{display:flex; align-items:center; gap:8px}
+    .label{font-size:14px; color:var(--muted)}
+    button, .chip{
+      font-size:var(--btn-fz); border:1px solid #e5e7eb; background:#fff; color:var(--ink);
+      padding:8px 12px; border-radius:12px; cursor:pointer;
+      box-shadow:0 2px 6px rgba(0,0,0,.04);
+      touch-action: manipulation;
+    }
+    button:active{transform:translateY(1px)}
+    .color-dot{
+      width:34px; height:34px; border-radius:999px; border:2px solid #fff; box-shadow:0 0 0 2px #e5e7eb inset;
+      display:inline-block; cursor:pointer;
+    }
+    .range{accent-color:var(--accent)}
+    .spacer{flex:1}
+    .board{
+      position:relative; flex:1; overflow:hidden; touch-action:none;  /* zoom/pan防止 */
+      background:#ffffff;
+    }
+    .board::after{
+      content:""; position:absolute; inset:env(safe-area-inset-top) env(safe-area-inset-right)
+                                 env(safe-area-inset-bottom) env(safe-area-inset-left);
+      pointer-events:none;
+    }
+    .paw{
+      position:absolute;
+      width: var(--size, 140px); height: var(--size, 140px);
+      transform: translate(-50%,-50%) rotate(var(--rot, 0deg)) scale(.95);
+      color: var(--paw, #f29bb2);
+      filter: drop-shadow(0 2px 0 rgba(0,0,0,.06)) drop-shadow(0 6px 10px rgba(0,0,0,.06));
+      transition: transform .15s ease;
+      pointer-events:none;
+    }
+    .paw.pop{ transform: translate(-50%,-50%) rotate(var(--rot, 0deg)) scale(1) }
+    @media (max-width: 680px){
+      .toolbar{gap:6px}
+      .group{gap:6px}
+      .hide-mobile{display:none}
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="toolbar" role="toolbar" aria-label="操作バー">
+      <div class="group">
+        <span class="label">いろ</span>
+        <span class="color-dot" title="ピンク" data-color="#f29bb2" style="background:#f29bb2"></span>
+        <span class="color-dot" title="こげちゃ" data-color="#b06d3c" style="background:#b06d3c"></span>
+        <span class="color-dot" title="くろ" data-color="#111827" style="background:#111827"></span>
+        <span class="color-dot" title="グレー" data-color="#6b7280" style="background:#6b7280"></span>
+        <span class="color-dot" title="ランダム" data-color="random" style="background:linear-gradient(45deg,#f99,#fc0,#6f6,#6cf,#c6f)"></span>
+      </div>
+
+      <div class="group">
+        <span class="label">サイズ</span>
+        <input class="range" id="size" type="range" min="60" max="220" value="140" />
+      </div>
+
+      <div class="spacer"></div>
+
+      <!-- 追加：カウンター -->
+      <div class="group">
+        <div id="counter" class="chip" aria-live="polite" aria-atomic="true">スタンプ：0</div>
+      </div>
+
+      <div class="group hide-mobile">
+        <label class="label"><input type="checkbox" id="sound" checked /> おと</label>
+      </div>
+
+      <div class="group">
+        <button id="undo" aria-label="ひとつもどす">もどす</button>
+        <button id="clear" aria-label="ぜんぶけす">ぜんぶけす</button>
+      </div>
+    </div>
+
+    <div id="board" class="board" aria-label="スタンプボード" tabindex="0"></div>
+  </div>
+
+  <script>
+    const board = document.getElementById('board');
+    const dots = [...document.querySelectorAll('.color-dot')];
+    const sizeInput = document.getElementById('size');
+    const undoBtn = document.getElementById('undo');
+    const clearBtn = document.getElementById('clear');
+    const soundChk = document.getElementById('sound');
+    const counterEl = document.getElementById('counter');
+
+    let currentColor = '#f29bb2';
+    let currentSize = +sizeInput.value;
+    const historyStack = [];
+    let count = 0;
+
+    // カウンター更新
+    function updateCounter(){ counterEl.textContent = `スタンプ：${count}`; }
+
+    // いろ選択
+    dots.forEach(d=>{
+      d.addEventListener('click', ()=>{
+        currentColor = d.dataset.color;
+        dots.forEach(x=>x.style.boxShadow="0 0 0 2px #e5e7eb inset");
+        d.style.boxShadow = "0 0 0 2px #93c5fd inset";
+      }, {passive:true});
+    });
+
+    sizeInput.addEventListener('input', e=> currentSize = +e.target.value, {passive:true});
+
+    // スタンプ生成
+    function stampAt(clientX, clientY){
+      const rect = board.getBoundingClientRect();
+      const x = clientX - rect.left;
+      const y = clientY - rect.top;
+      if (x<0 || y<0 || x>rect.width || y>rect.height) return;
+
+      const paw = document.createElement('div');
+      paw.className = 'paw';
+      const rot = (Math.random()*50 - 25).toFixed(1) + 'deg';
+      const color = (currentColor === 'random') ? pickRandomColor() : currentColor;
+
+      paw.style.setProperty('--rot', rot);
+      paw.style.setProperty('--paw', color);
+      paw.style.setProperty('--size', currentSize + 'px');
+      paw.style.left = x + 'px';
+      paw.style.top = y + 'px';
+      paw.innerHTML = svgPaw();
+
+      board.appendChild(paw);
+      requestAnimationFrame(()=> paw.classList.add('pop'));
+      historyStack.push(paw);
+
+      count++; updateCounter();
+
+      if (soundChk.checked) popSound();
+    }
+
+    // SVG（塗りは currentColor で親の color を使う）
+    function svgPaw(){
+      return `
+        <svg viewBox="0 0 100 120" width="100%" height="100%" aria-hidden="true">
+          <circle cx="22" cy="44" r="12" fill="currentColor"></circle>
+          <circle cx="40" cy="28" r="12" fill="currentColor"></circle>
+          <circle cx="60" cy="28" r="12" fill="currentColor"></circle>
+          <circle cx="78" cy="44" r="12" fill="currentColor"></circle>
+          <ellipse cx="50" cy="80" rx="28" ry="22" fill="currentColor"></ellipse>
+        </svg>
+      `;
+    }
+
+    // 入力（pointer が使える環境では pointer を優先）
+    const usePointer = 'onpointerdown' in window;
+    if(usePointer){
+      board.addEventListener('pointerdown', (e)=>{ stampAt(e.clientX, e.clientY); });
+    }else{
+      board.addEventListener('touchstart', (e)=>{
+        if (e.changedTouches) {
+          for (const t of e.changedTouches) stampAt(t.clientX, t.clientY);
+          e.preventDefault(); // ダブルタップ拡大等の防止
+        }
+      }, {passive:false});
+    }
+
+    // もどす／ぜんぶけす
+    undoBtn.addEventListener('click', ()=>{
+      const last = historyStack.pop();
+      if (last && last.parentNode) {
+        last.parentNode.removeChild(last);
+        if (count>0) { count--; updateCounter(); }
+      }
+    });
+
+    clearBtn.addEventListener('click', ()=>{
+      while(historyStack.length){
+        const el = historyStack.pop();
+        if (el && el.parentNode) el.parentNode.removeChild(el);
+      }
+      count = 0; updateCounter();
+    });
+
+    // ランダム色
+    function pickRandomColor(){
+      const palette = ['#f29bb2','#f7a5c0','#ffb7b2','#f2c48d','#b06d3c','#8b5e3c',
+                       '#6b7280','#111827','#d946ef','#22c55e','#3b82f6'];
+      return palette[Math.floor(Math.random()*palette.length)];
+    }
+
+    // かわいい「ポン」音（WebAudio）
+    let audioCtx;
+    function popSound(){
+      try{
+        audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(320, audioCtx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(180, audioCtx.currentTime + 0.08);
+        gain.gain.setValueAtTime(0.001, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.2, audioCtx.currentTime + 0.01);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.12);
+        osc.connect(gain).connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.14);
+      }catch(e){}
+    }
+
+    // 初期選択の見た目
+    dots[0].style.boxShadow = "0 0 0 2px #93c5fd inset";
+    updateCounter();
+  </script>
+</body>
+</html>
